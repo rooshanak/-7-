@@ -1,0 +1,182 @@
+{
+  "entities": {
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Shared real-time room state for 2-player or 3-player simultaneous Print Wonders Dice matches",
+      "type": "object",
+      "properties": {
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who created the room",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle state of the match room",
+          "enum": ["waiting", "playing", "finished"]
+        },
+        "maxHumans": {
+          "type": "number",
+          "description": "Number of human printing houses in this online match (2 or 3)"
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Ordered list of joined human player UIDs (max 3)"
+        },
+        "round": {
+          "type": "number",
+          "description": "Current active round number (1..60)"
+        },
+        "phase": {
+          "type": "string",
+          "description": "Current turn phase within the room",
+          "enum": ["NEED_SHAKE", "SELECTING", "FINISHED"]
+        },
+        "forumDice": {
+          "type": "array",
+          "description": "The 7 currently shaken machine dice on the shared Forum tray"
+        },
+        "globalUnlockedSpecials": {
+          "type": "array",
+          "description": "Special dice colors globally unlocked into the shared Forum tray (max 3)"
+        },
+        "isFinalTurnActive": {
+          "type": "boolean",
+          "description": "Whether the final round bell has rung after 3 completed sections"
+        },
+        "finalTurnTriggeredBy": {
+          "type": "string",
+          "description": "Workshop name that triggered the final round",
+          "maxLength": 40
+        },
+        "bannerNotice": {
+          "type": "string",
+          "description": "Latest room status banner text in Persian",
+          "maxLength": 240
+        },
+        "winnerName": {
+          "type": "string",
+          "description": "Winning printing house name once status is finished",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room mutation"
+        }
+      },
+      "required": [
+        "hostUid",
+        "status",
+        "maxHumans",
+        "participantUids",
+        "round",
+        "phase",
+        "forumDice",
+        "globalUnlockedSpecials",
+        "isFinalTurnActive",
+        "finalTurnTriggeredBy",
+        "bannerNotice",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomSeat": {
+      "title": "RoomSeat",
+      "description": "Individual printing house seat inside a room (seat_0, seat_1, or seat_2) updated simultaneously by its owner",
+      "type": "object",
+      "properties": {
+        "seatIndex": {
+          "type": "number",
+          "description": "Seat position index (0, 1, or 2)"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the seat owner (hostUid for AI rival seat)",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isHuman": {
+          "type": "boolean",
+          "description": "True for human players, false for AI third neighbor in 2P online rooms"
+        },
+        "name": {
+          "type": "string",
+          "description": "Custom printing house name entered by the player",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "wonderId": {
+          "type": "string",
+          "description": "Chosen Print Wonder identifier",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "submittedRound": {
+          "type": "number",
+          "description": "Latest round number for which this seat locked in its simultaneous turn (0..60)"
+        },
+        "newlyUnlocked": {
+          "type": "array",
+          "description": "Special dice unlocked during this seat's latest submitted round (max 3)"
+        },
+        "lastSummary": {
+          "type": "string",
+          "description": "Short Persian summary of the seat's latest move",
+          "maxLength": 160
+        },
+        "sheet": {
+          "type": "object",
+          "description": "Structured PlayerSheet map representing this printing house's board progress"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the seat was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest seat update"
+        }
+      },
+      "required": [
+        "seatIndex",
+        "uid",
+        "isHuman",
+        "name",
+        "wonderId",
+        "submittedRound",
+        "newlyUnlocked",
+        "lastSummary",
+        "sheet",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/GameRoom"
+      },
+      "description": "Real-time multiplayer match rooms keyed by 6-character alphanumeric room code"
+    },
+    "/rooms/{roomId}/seats/{seatId}": {
+      "schema": {
+        "$ref": "#/entities/RoomSeat"
+      },
+      "description": "Simultaneous per-player workshop sheets inside each room (seat_0, seat_1, seat_2)"
+    }
+  }
+}

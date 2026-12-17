@@ -1,0 +1,6 @@
+{
+  "name": "هفت شاهکار چاپ — بازی تاس و چاپخانه افست",
+  "description": "بازی رومیزی و استراتژیک الهام‌گرفته از 7 Wonders Dice با تم چاپخانه افست، ماشین‌آلات چاپ و شاهکارهای چاپی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

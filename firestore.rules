@@ -1,0 +1,352 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(roomId) {
+      return isValidId(roomId) && roomId.size() == 6 && roomId.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidSeatId(seatId) {
+      return seatId is string && seatId in ['seat_0', 'seat_1', 'seat_2'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function parentRoom(roomId) {
+      return get(roomPath(roomId)).data;
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidMapList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // Room Validation Blueprint (enforced on both create and update)
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+          'hostUid',
+          'status',
+          'maxHumans',
+          'participantUids',
+          'round',
+          'phase',
+          'forumDice',
+          'globalUnlockedSpecials',
+          'isFinalTurnActive',
+          'finalTurnTriggeredBy',
+          'bannerNotice',
+          'winnerName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hostUid',
+          'status',
+          'maxHumans',
+          'participantUids',
+          'round',
+          'phase',
+          'forumDice',
+          'globalUnlockedSpecials',
+          'isFinalTurnActive',
+          'finalTurnTriggeredBy',
+          'bannerNotice',
+          'winnerName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.hostUid)
+        && data.status is string && data.status in ['waiting', 'playing', 'finished']
+        && data.maxHumans is int && (data.maxHumans == 2 || data.maxHumans == 3)
+        && data.participantUids is list
+        && data.participantUids.size() >= 1
+        && data.participantUids.size() <= data.maxHumans
+        && data.participantUids[0] is string
+        && data.participantUids[0] == data.hostUid
+        && data.round is int && data.round >= 1 && data.round <= 60
+        && data.phase is string && data.phase in ['NEED_SHAKE', 'SELECTING', 'FINISHED']
+        && isValidMapList(data.forumDice, 7)
+        && isValidStringList(data.globalUnlockedSpecials, 3)
+        && data.isFinalTurnActive is bool
+        && data.finalTurnTriggeredBy is string && data.finalTurnTriggeredBy.size() <= 40
+        && data.bannerNotice is string && data.bannerNotice.size() <= 240
+        && data.winnerName is string && data.winnerName.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Seat Validation Blueprint (enforced on both create and update)
+    function isValidSeat(data) {
+      return data.keys().hasAll([
+          'seatIndex',
+          'uid',
+          'isHuman',
+          'name',
+          'wonderId',
+          'submittedRound',
+          'newlyUnlocked',
+          'lastSummary',
+          'sheet',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'seatIndex',
+          'uid',
+          'isHuman',
+          'name',
+          'wonderId',
+          'submittedRound',
+          'newlyUnlocked',
+          'lastSummary',
+          'sheet',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.seatIndex is int && data.seatIndex >= 0 && data.seatIndex <= 2
+        && isValidId(data.uid)
+        && data.isHuman is bool
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 32
+        && data.wonderId is string && data.wonderId.size() >= 1 && data.wonderId.size() <= 32 && data.wonderId.matches('^[a-z0-9_\\-]+$')
+        && data.submittedRound is int && data.submittedRound >= 0 && data.submittedRound <= 60
+        && isValidStringList(data.newlyUnlocked, 3)
+        && data.lastSummary is string && data.lastSummary.size() <= 160
+        && data.sheet is map
+        && data.sheet.keys().size() <= 25
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Room Collection
+    match /rooms/{roomId} {
+      allow get: if isSignedIn()
+        && isValidRoomCode(roomId)
+        && (existing().status == 'waiting' || request.auth.uid in existing().participantUids);
+
+      allow list: if isSignedIn()
+        && request.auth.uid in existing().participantUids;
+
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(incoming())
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().phase == 'NEED_SHAKE'
+        && incoming().round == 1
+        && incoming().participantUids.size() == 1
+        && incoming().participantUids[0] == request.auth.uid
+        && incoming().winnerName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/seats/seat_0);
+
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(incoming())
+        && existing().status != 'finished'
+        && incoming().hostUid == existing().hostUid
+        && incoming().maxHumans == existing().maxHumans
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Join waiting room atomically with creating corresponding seat
+          (
+            existing().status == 'waiting'
+            && incoming().status == 'waiting'
+            && !(request.auth.uid in existing().participantUids)
+            && existing().participantUids.size() < existing().maxHumans
+            && incoming().participantUids.size() == existing().participantUids.size() + 1
+            && incoming().participantUids.hasAll(existing().participantUids)
+            && request.auth.uid in incoming().participantUids
+            && (
+              (existing().participantUids.size() == 1 && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/seats/seat_1))
+              || (existing().participantUids.size() == 2 && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/seats/seat_2))
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'updatedAt'])
+          )
+          ||
+          // Action 2: Host starts the game from waiting lobby once all human slots are filled
+          (
+            existing().hostUid == request.auth.uid
+            && existing().status == 'waiting'
+            && existing().participantUids.size() == existing().maxHumans
+            && incoming().status == 'playing'
+            && incoming().phase == 'SELECTING'
+            && incoming().participantUids == existing().participantUids
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/seats/seat_0)
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/seats/seat_1)
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/seats/seat_2)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'phase',
+              'forumDice',
+              'bannerNotice',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 3: Host advances to next simultaneous round
+          (
+            existing().hostUid == request.auth.uid
+            && existing().status == 'playing'
+            && incoming().status == 'playing'
+            && incoming().participantUids == existing().participantUids
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'round',
+              'phase',
+              'forumDice',
+              'globalUnlockedSpecials',
+              'isFinalTurnActive',
+              'finalTurnTriggeredBy',
+              'bannerNotice',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 4: Host finishes the game (terminal transition)
+          (
+            existing().hostUid == request.auth.uid
+            && existing().status == 'playing'
+            && incoming().status == 'finished'
+            && incoming().phase == 'FINISHED'
+            && incoming().participantUids == existing().participantUids
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'phase',
+              'globalUnlockedSpecials',
+              'isFinalTurnActive',
+              'finalTurnTriggeredBy',
+              'bannerNotice',
+              'winnerName',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && existing().hostUid == request.auth.uid
+        && existing().status == 'waiting';
+
+      // Subcollection: Seats (Master Gate via parentRoom(roomId))
+      match /seats/{seatId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && isValidSeatId(seatId)
+          && exists(roomPath(roomId))
+          && (parentRoom(roomId).status == 'waiting' || request.auth.uid in parentRoom(roomId).participantUids);
+
+        allow list: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && exists(roomPath(roomId))
+          && (parentRoom(roomId).status == 'waiting' || request.auth.uid in parentRoom(roomId).participantUids);
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidSeatId(seatId)
+          && isValidSeat(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Branch A: Host creates seat_0 atomically with room creation
+            (
+              seatId == 'seat_0'
+              && incoming().seatIndex == 0
+              && incoming().isHuman == true
+              && getAfter(roomPath(roomId)).data.hostUid == request.auth.uid
+            )
+            ||
+            // Branch B: Joining human creates seat_1 or seat_2 atomically with joining
+            (
+              (seatId == 'seat_1' || seatId == 'seat_2')
+              && ((seatId == 'seat_1' && incoming().seatIndex == 1) || (seatId == 'seat_2' && incoming().seatIndex == 2))
+              && incoming().isHuman == true
+              && exists(roomPath(roomId))
+              && parentRoom(roomId).status == 'waiting'
+              && request.auth.uid in getAfter(roomPath(roomId)).data.participantUids
+            )
+            ||
+            // Branch C: Host creates AI rival seat_2 for a 2P online match
+            (
+              seatId == 'seat_2'
+              && incoming().seatIndex == 2
+              && incoming().isHuman == false
+              && exists(roomPath(roomId))
+              && parentRoom(roomId).hostUid == request.auth.uid
+              && parentRoom(roomId).status == 'waiting'
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidSeatId(seatId)
+          && isValidSeat(incoming())
+          && incoming().uid == existing().uid
+          && incoming().seatIndex == existing().seatIndex
+          && incoming().isHuman == existing().isHuman
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(roomPath(roomId))
+          && parentRoom(roomId).status != 'finished'
+          && (
+            // Action 1: Seat owner updates custom printing house name or Wonder while waiting
+            (
+              existing().uid == request.auth.uid
+              && parentRoom(roomId).status == 'waiting'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'wonderId', 'sheet', 'updatedAt'])
+            )
+            ||
+            // Action 2: Seat owner (or host for AI seat) submits simultaneous turn move while playing
+            (
+              (existing().uid == request.auth.uid || (!existing().isHuman && parentRoom(roomId).hostUid == request.auth.uid))
+              && parentRoom(roomId).status == 'playing'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'sheet',
+                'submittedRound',
+                'newlyUnlocked',
+                'lastSummary',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+    }
+  }
+}
